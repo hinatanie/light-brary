@@ -1,0 +1,203 @@
+ĐÁNH GIÁ YÊU CẦU ASP.NET CORE
+
+Kết luận: Dự án đáp ứng phần lớn yêu cầu ASP.NET Core, nhưng chưa thể khẳng định đã đạt hoàn toàn. Điểm cần xử lý rõ nhất là định dạng phản hồi lỗi chưa nhất quán; ngoài ra cần chạy thử API để có minh chứng thực tế cho authentication, authorization và validation.
+
+1. TẦNG 1A — LÕI BẮT BUỘC
+
+- Middleware pipeline và thứ tự xử lý: Có. Program.cs cấu hình middleware xử lý exception, HTTPS, CORS, authentication, kiểm tra user và authorization. Dự án có middleware tự viết và tài liệu giải thích luồng request/response.
+- Dependency injection và lifetime: Có. Các service và repository được đăng ký Scoped; controller nhận service qua constructor. Ví dụ BooksController nhận BookService; BookService nhận repository và cache. Nhóm cần chuẩn bị giải thích sự khác nhau giữa Scoped, Singleton và Transient.
+- Controller, route và model binding: Có. Controller sử dụng [ApiController], route, tham số route/query và DTO; ví dụ BooksController.
+- Xử lý lỗi và HTTP status nhất quán: Đạt một phần. ExceptionHandlingMiddleware chuyển exception thành JSON gồm status, code và message, nhưng lỗi validation tự động và phản hồi 401/403 của framework có thể có định dạng khác. Tài liệu docs/LUONG-HOAT-DONG.md cũng ghi nhận điều này.
+
+2. TẦNG 1B — CÁC MỤC TỰ CHỌN ĐÃ CÓ
+
+- EF Core, PostgreSQL, migration, quan hệ và truy vấn: Có. Migration nằm trong back_end/light_brary/Migrations; Program.cs áp dụng migration khi khởi động.
+- Authentication/authorization: Có ASP.NET Core Identity và các policy theo role AdminOnly, LibrarianOrAdmin.
+- Model binding và validation: Có DTO với các thuộc tính như Required, StringLength, Range; [ApiController] hỗ trợ tự động trả lỗi validation.
+- Configuration theo môi trường: Có appsettings.json, appsettings.Development.json, biến môi trường và user secrets. Chưa thấy sử dụng options pattern riêng; đây là mục tùy chọn.
+- Logging và health check: Có ILogger trong middleware và endpoint /health. Endpoint /health hiện chưa đăng ký kiểm tra kết nối PostgreSQL hoặc Redis, nên phản hồi khỏe của endpoint chưa chứng minh hai dịch vụ đó đang hoạt động.
+- Filter và hosted/background service: Chưa thấy triển khai. Đây là các mục tự chọn, không bắt buộc nếu ứng dụng không cần.
+
+3. MINH CHỨNG NÊN CHUẨN BỊ KHI BẢO VỆ
+
+1) Giải thích vì sao UseAuthentication() nằm trước ValidateUserMiddleware và UseAuthorization(): middleware kiểm tra user cần biết danh tính đã xác thực; authorization cần thông tin danh tính để kiểm tra quyền.
+2) Giải thích BookService và repository dùng Scoped vì làm việc với AppDbContext có vòng đời Scoped; nếu giữ chúng trong Singleton có thể dẫn đến sử dụng sai vòng đời context.
+3) Chạy và lưu kết quả các request: dữ liệu login thiếu trường → 400; truy cập endpoint có [Authorize] không có token → 401; dùng tài khoản không đủ role → 403; tìm sách không tồn tại → 404. So sánh cả status và body để thấy điểm chưa thống nhất.
+4) Chuẩn bị file migration và log áp dụng migration, cùng một lần đăng nhập và gọi API bằng token để chứng minh các tính năng đã chọn.
+
+4. KẾT QUẢ KIỂM TRA
+
+- Đã chạy: dotnet build Library.slnx --no-restore.
+- Kết quả: build thành công, 0 lỗi và 2 cảnh báo CS8981 do tên lớp migration viết thường.
+- Chưa kiểm tra request thực tế vì Docker daemon chưa chạy; chưa thấy project test backend trong repository.
+
+Các file liên quan: back_end/light_brary/Program.cs, back_end/light_brary/code/Middleware/, back_end/light_brary/code/Controllers/, back_end/light_brary/code/Services/, back_end/light_brary/Migrations/, docs/LUONG-HOAT-DONG.md và docs/banhtruonglanhdia.md.
+
+CÂU HỎI MÔ PHỎNG BẢO VỆ
+
+Câu 1 — Middleware pipeline
+
+Trong Program.cs, dự án có thứ tự:
+
+    app.UseExceptionHandlingMiddleware();
+    app.UseAuthentication();
+    app.UseMiddleware<ValidateUserMiddleware>();
+    app.UseAuthorization();
+
+Giả sử một người dùng đã đăng nhập gửi request tới endpoint yêu cầu quyền AdminOnly:
+1. Request đi qua các bước trên như thế nào?
+2. Vì sao UseAuthentication() phải nằm trước UseAuthorization()?
+3. Nếu ValidateUserMiddleware phát hiện tài khoản đã bị khóa và ném exception, thành phần nào xử lý exception đó?
+
+Trả lời:
+
+1. ExceptionHandlingMiddleware gọi bước tiếp theo trong khối try/catch để bắt exception từ các middleware phía sau. Authentication kiểm tra thông tin xác thực và, nếu hợp lệ, đưa danh tính cùng claims vào HttpContext.User. ValidateUserMiddleware kiểm tra security stamp và trạng thái khóa của user đã xác thực tại endpoint được bảo vệ. Authorization kiểm tra policy AdminOnly: nếu user có role Admin, request được chuyển đến controller; nếu đã xác thực nhưng không đủ quyền, framework trả 403 Forbidden. Response sau đó đi ngược qua các middleware đã gọi bước tiếp theo.
+
+2. Authentication xác định người gửi là ai và đưa danh tính vào HttpContext.User. Authorization dùng danh tính và role để quyết định người đó có quyền truy cập hay không. Nếu đảo thứ tự, authorization có thể kiểm tra khi danh tính chưa được xác lập và từ chối request dù token hợp lệ.
+
+3. ValidateUserMiddleware ném AppException.Unauthorized khi tài khoản bị khóa. ExceptionHandlingMiddleware nằm trước, bao lời gọi await next(context) trong try/catch nên bắt được exception này, ghi log và trả HTTP 401 với JSON gồm status, code và message. Controller không được gọi trong trường hợp này.
+
+Câu 2 — Dependency Injection và vòng đời service
+
+Trong Program.cs, dự án đăng ký:
+
+    builder.Services.AddDbContext<AppDbContext>(...);
+    builder.Services.AddScoped<BookService>();
+    builder.Services.AddScoped<BookRepository>();
+
+1. Khi BooksController cần BookService, đối tượng đó được tạo và đưa vào controller như thế nào?
+2. Vì sao BookService và BookRepository phù hợp với vòng đời Scoped?
+3. Nếu đăng ký BookService là Singleton trong khi nó phụ thuộc vào BookRepository và AppDbContext Scoped, vấn đề gì có thể xảy ra?
+4. Sau khi request kết thúc, AppDbContext của request đó được xử lý như thế nào?
+
+Trả lời:
+
+1. ASP.NET Core tạo BooksController và thấy constructor cần BookService. DI container dựa vào đăng ký AddScoped để tạo hoặc lấy BookService trong scope hiện tại, đồng thời cung cấp các dependency của nó như BookRepository, CategoryRepository và IDistributedCache. BookRepository nhận AppDbContext qua constructor. Sau đó framework đưa BookService vào controller; controller không cần tự gọi new.
+
+2. Scoped nghĩa là một instance được dùng chung trong một scope; với HTTP request thông thường, mỗi request có scope riêng. BookRepository phụ thuộc vào AppDbContext, được AddDbContext đăng ký Scoped mặc định; BookService phụ thuộc vào repository. Chọn Scoped giúp các thành phần có vòng đời phù hợp và dùng chung context trong request, đồng thời tránh chia sẻ context giữa các request. Đây là lựa chọn phù hợp với dự án, không có nghĩa mọi service đều bắt buộc phải là Scoped.
+
+3. Singleton sống cùng service provider, còn repository và DbContext có vòng đời Scoped. Singleton giữ một dependency Scoped tạo ra captive dependency: context có thể bị giữ quá lâu và bị chia sẻ giữa các request, dẫn đến trạng thái cũ hoặc lỗi khi truy cập đồng thời vì DbContext không thread-safe. Khi kiểm tra scope được bật, DI container có thể báo InvalidOperationException thay vì cho phép dependency này được tạo.
+
+4. Khi request kết thúc, request scope được framework dispose; AppDbContext do DI tạo trong scope đó cũng được dispose và giải phóng các tài nguyên liên quan. Request khác thông thường sẽ có scope và DbContext riêng.
+
+Giải thích các vòng đời trong Dependency Injection
+
+Dependency Injection (DI) là cơ chế cung cấp dependency cho một class. Singleton, Scoped và Transient là các vòng đời đăng ký service trong DI, không phải ba loại DI khác nhau.
+
+- Transient — AddTransient<T>(): DI tạo một instance mới mỗi lần service được yêu cầu từ container. Phù hợp với đối tượng nhẹ, không cần chia sẻ trạng thái. Nếu cùng một dependency được yêu cầu hai lần, thường sẽ nhận hai instance khác nhau.
+
+- Scoped — AddScoped<T>(): DI tạo tối đa một instance cho mỗi scope khi service được yêu cầu; các lần yêu cầu tiếp theo trong cùng scope dùng lại instance đó. Với HTTP request thông thường, mỗi request có scope riêng. Ví dụ dự án đăng ký BookService và BookRepository là Scoped; AddDbContext cũng đăng ký AppDbContext là Scoped mặc định.
+
+- Singleton — AddSingleton<T>(): DI dùng chung một instance cho các lần yêu cầu từ cùng service provider, thường trong suốt thời gian chạy ứng dụng. Phù hợp với dữ liệu dùng chung hoặc service không giữ trạng thái theo request, được thiết kế an toàn khi nhiều request truy cập đồng thời. Không để Singleton trực tiếp giữ service Scoped như AppDbContext.
+
+Ví dụ: request A yêu cầu cùng một service hai lần, request B yêu cầu một lần. Với Transient, ba lần yêu cầu tạo ba instance. Với Scoped, hai lần trong A dùng chung một instance, B có instance riêng. Với Singleton, cả ba lần dùng chung một instance của service provider.
+
+Lưu ý: các ví dụ nói về service được DI container tạo và quản lý; scope cũng có thể được tạo thủ công, không chỉ tồn tại trong HTTP request. Việc chọn lifetime phải dựa trên trạng thái và các dependency thực tế của service.
+
+Câu 3 — Routing, model binding và validation
+
+Xét endpoint trong BooksController có route GET api/books/{id:guid} và tham số Guid id; endpoint GET api/books nhận tham số query page và pageSize, trong đó pageSize có [Range(1, 100)].
+
+1. Với GET /api/books/{id}, ASP.NET Core lấy id từ đâu và chuyển thành Guid như thế nào?
+2. :guid trong route có tác dụng gì? Nếu id không đúng định dạng GUID thì action có được gọi không?
+3. Với GET /api/books?page=1&pageSize=200, điều gì xảy ra trước khi action xử lý?
+4. [ApiController] có vai trò gì trong việc xử lý dữ liệu đầu vào không hợp lệ?
+
+Trả lời:
+
+1. Routing khớp đoạn URL với tham số {id:guid}; model binding lấy giá trị route đó và chuyển thành Guid để truyền vào tham số id của action.
+
+2. :guid là route constraint: chỉ khớp route khi đoạn id có định dạng GUID hợp lệ. Nếu id không hợp lệ, action GetById không được chọn; với các route hiện tại, request thường trả 404. Nếu id hợp lệ nhưng sách không tồn tại, route vẫn khớp và service trả 404 qua AppException.
+
+3. Model binding lấy page và pageSize từ query string và chuyển sang số nguyên. Validation phát hiện pageSize=200 nằm ngoài khoảng 1 đến 100. Với [ApiController], framework tự trả HTTP 400 kèm chi tiết lỗi validation trước khi gọi action.
+
+4. [ApiController] bật các hành vi dành cho Web API, trong đó có tự động trả HTTP 400 khi model binding hoặc validation làm ModelState không hợp lệ. Thuộc tính này kết hợp Data Annotations như [Required] và [Range], nên action không cần tự kiểm tra ModelState.IsValid trong trường hợp thông thường. Route constraint không khớp là vấn đề chọn route, không phải lỗi validation của action.
+
+Câu 4 — Authentication và Authorization
+
+Endpoint DELETE /api/books/{id:guid} có [Authorize(Policy = "AdminOnly")]; policy AdminOnly yêu cầu role Admin.
+
+1. Authentication và authorization khác nhau như thế nào?
+2. Nếu request không có token, endpoint dự kiến trả mã HTTP nào?
+3. Nếu user đã đăng nhập nhưng chỉ có role Librarian, endpoint dự kiến trả mã HTTP nào?
+4. Quyết định cho phép hoặc từ chối truy cập endpoint này được đưa ra ở đâu?
+5. Token dự án đang dùng có phải JWT không?
+
+Trả lời:
+
+1. Authentication (xác thực) xác định danh tính của người gửi request, chẳng hạn kiểm tra bearer token rồi tạo HttpContext.User. Authorization (phân quyền) kiểm tra danh tính đó có được phép truy cập tài nguyên hay không, dựa trên yêu cầu như role hoặc policy.
+
+2. Không có token hoặc chưa xác thực hợp lệ: dự kiến trả 401 Unauthorized. Action xóa sách không được gọi.
+
+3. User đã xác thực hợp lệ nhưng chỉ có role Librarian không đáp ứng policy AdminOnly: dự kiến trả 403 Forbidden. Action xóa sách không được gọi. Nếu tài khoản bị khóa hoặc phiên không còn hợp lệ, ValidateUserMiddleware có thể trả 401 trước bước kiểm tra policy.
+
+4. Policy AdminOnly được định nghĩa trong Program.cs bằng RequireRole(RoleNames.ADMIN), và được gắn vào action qua [Authorize]. Authorization middleware áp dụng policy để quyết định truy cập trước khi action chạy. Ngoài ra, một số endpoint khác có kiểm tra quyền nghiệp vụ bổ sung trong action, ví dụ kiểm tra quyền xem phiếu mượn của chính user.
+
+5. Không. Dự án dùng bearer token của ASP.NET Core Identity được bảo vệ bằng Data Protection; đó không phải JWT. AuthService đăng nhập bằng IdentityConstants.BearerScheme. Cần phân biệt chữ Bearer trong Authorization header với định dạng JWT; dùng Bearer không tự động có nghĩa là dùng JWT.
+
+Lưu ý: các mã phản hồi trên dựa trên cấu hình và mã nguồn; cần chạy request thực tế để lưu minh chứng.
+
+Câu 5 — EF Core và truy vấn dữ liệu
+
+1. AppDbContext và DbSet<Book> có vai trò gì?
+2. Include dùng để làm gì? Cho ví dụ với sách và thể loại.
+3. AsNoTracking() có tác dụng gì và phù hợp với loại truy vấn nào?
+4. Vấn đề N+1 query là gì? Làm sao kiểm tra một endpoint có gặp vấn đề này?
+5. Migration là gì? Dự án áp dụng migration ở đâu?
+
+Trả lời:
+
+1. AppDbContext là lớp làm việc với cơ sở dữ liệu qua EF Core: cấu hình model, quản lý entity được theo dõi, truy vấn và lưu thay đổi. DbSet<Book> đại diện cho tập entity Book, dùng để tạo truy vấn, thêm hoặc xóa sách; thay đổi được ghi xuống database khi gọi SaveChanges/SaveChangesAsync.
+
+2. Include yêu cầu EF Core tải dữ liệu quan hệ cùng với entity. Ví dụ _context.Books.Include(b => b.Category) tải sách và thể loại liên quan. BookRepository.GetWithDetailsAsync dùng Include cho Category và BookCopies. Include không bảo đảm luôn chỉ có một câu SQL hoặc truy vấn luôn tối ưu; cần xem SQL thực tế.
+
+3. AsNoTracking() cho EF Core biết không theo dõi các entity được truy vấn để cập nhật qua change tracker. Điều này thường giảm chi phí theo dõi trong truy vấn chỉ đọc. Dự án dùng AsNoTracking trong truy vấn danh sách sách của BookRepository. Nếu cần sửa entity và lưu tự động qua change tracker, thường dùng truy vấn có tracking hoặc xử lý gắn entity phù hợp.
+
+4. N+1 là khi hệ thống chạy một truy vấn lấy N bản ghi, sau đó chạy thêm N truy vấn riêng để lấy dữ liệu liên quan cho từng bản ghi. Ví dụ lấy danh sách sách rồi thực hiện truy vấn riêng lấy thể loại cho mỗi sách. Kiểm tra bằng log SQL của EF Core hoặc công cụ theo dõi database, đếm số lệnh khi gọi endpoint và thử tăng số bản ghi. Có thể dùng Include hoặc projection phù hợp để giảm các truy vấn lặp, rồi đo lại. N+1 không tự phát sinh chỉ vì truy cập navigation property: còn tùy cách tải quan hệ, chẳng hạn lazy loading hay truy vấn thủ công trong vòng lặp.
+
+5. Migration là tập thay đổi schema do EF Core tạo để quản lý phiên bản cấu trúc database. File migration của dự án nằm trong back_end/light_brary/Migrations. Program.cs tạo scope, lấy AppDbContext và gọi context.Database.MigrateAsync() khi khởi động để áp dụng các migration chưa chạy. Cần lưu log hoặc kết quả áp dụng migration thực tế để làm minh chứng.
+
+Câu 6 — Xử lý lỗi và HTTP status
+
+1. Nếu client yêu cầu một cuốn sách không tồn tại, lỗi được xử lý từ service đến response như thế nào?
+2. ExceptionHandlingMiddleware hiện trả về những trường JSON nào?
+3. Vì sao định dạng lỗi hiện tại chưa hoàn toàn nhất quán giữa lỗi nghiệp vụ, lỗi validation và lỗi phân quyền?
+4. ProblemDetails là gì? Có thể dùng nó như thế nào để thống nhất phản hồi lỗi?
+5. Nếu xảy ra lỗi hệ thống không mong muốn, middleware trả mã HTTP nào? Vì sao không nên đưa toàn bộ chi tiết exception cho client?
+
+Trả lời:
+
+1. Với GET /api/books/{id} có GUID hợp lệ, BookService kiểm tra cache rồi gọi repository nếu cache không có dữ liệu. Nếu repository không tìm thấy sách, service ném AppException.NotFound. Exception truyền ngược qua pipeline đến ExceptionHandlingMiddleware; middleware ghi log và trả HTTP 404 cùng JSON mô tả lỗi. Nếu Redis hoặc database lỗi trước đó, kết quả có thể là lỗi khác.
+
+2. Middleware hiện trả JSON gồm status (mã HTTP), code (mã lỗi ứng dụng) và message (thông điệp). Ví dụ: {"status":404,"code":"NOT_FOUND","message":"Không tìm thấy dữ liệu"}.
+
+3. Lỗi nghiệp vụ do middleware chuyển thành cấu trúc status/code/message. Trong khi đó, [ApiController] tự xử lý validation bằng định dạng lỗi của framework, còn authentication/authorization có thể trả 401/403 với response khác hoặc không có body. Middleware bắt exception nhưng không tự định dạng mọi response lỗi được tạo mà không ném exception.
+
+4. ProblemDetails là định dạng chuẩn để mô tả lỗi HTTP, thường có các trường type, title, status, detail và instance; có thể thêm trường mở rộng như code. Có thể cấu hình ASP.NET Core tạo ProblemDetails cho lỗi exception, validation và các status 401/403 nếu ứng dụng muốn có cùng hợp đồng lỗi; cần kiểm tra riêng từng luồng vì đăng ký ProblemDetails không tự bảo đảm mọi response lỗi đều có cùng body.
+
+5. Với exception không thuộc các loại được ánh xạ riêng, middleware trả HTTP 500 Internal Server Error và thông điệp chung, đồng thời ghi chi tiết exception vào log. Không nên đưa stack trace hay thông tin nội bộ cho client vì có thể làm lộ cấu trúc hệ thống hoặc dữ liệu nhạy cảm; log giúp nhóm tìm nguyên nhân khi cần.
+
+Câu 7 — Configuration và môi trường
+
+1. Khi chạy ở Development, appsettings.Development.json liên quan thế nào đến appsettings.json?
+2. Vì sao không nên đưa mật khẩu database hoặc API key thật vào file cấu hình được commit?
+3. User Secrets và biến môi trường được dùng ở đâu trong phát triển và triển khai?
+4. Trong Program.cs, ứng dụng lấy connection string cho PostgreSQL như thế nào?
+5. Dự án hiện có sử dụng Options pattern riêng không? Nếu giảng viên hỏi, nên trả lời thế nào?
+
+Trả lời:
+
+1. Cấu hình mặc định của ASP.NET Core đọc appsettings.json làm cơ sở, sau đó đọc appsettings.Development.json khi môi trường là Development. Giá trị cùng key trong file Development ghi đè giá trị cơ sở; các nguồn cấu hình được đọc sau, như biến môi trường và tham số dòng lệnh, cũng có thể ghi đè theo thứ tự ưu tiên.
+
+2. File đã commit có thể được chia sẻ hoặc lưu trong lịch sử Git; người không được phép có thể dùng credential truy cập hệ thống. Nên giữ bí mật thật ngoài source code và cấu hình bằng cơ chế phù hợp với môi trường. Mật khẩu change-me trong cấu hình Development là giá trị mặc định công khai cho môi trường cục bộ, không dùng cho production.
+
+3. User Secrets lưu cấu hình nhạy cảm ngoài thư mục project cho việc phát triển cục bộ; đây không phải kho bí mật được mã hóa hay cơ chế bảo vệ production. Biến môi trường có thể cung cấp cấu hình khi chạy cục bộ, trong container hoặc khi triển khai; production nên quản lý và cấp phát bí mật bằng cơ chế an toàn phù hợp với hệ thống. Ví dụ Seed__AdminPassword tương ứng key Seed:AdminPassword.
+
+4. Program.cs gọi builder.Configuration.GetConnectionString("DefaultConnection"), tương ứng key ConnectionStrings:DefaultConnection, rồi truyền giá trị đó cho UseNpgsql khi đăng ký AppDbContext. Compose có thể ghi đè bằng biến ConnectionStrings__DefaultConnection.
+
+5. Chưa thấy dự án định nghĩa lớp cấu hình riêng và bind qua IOptions<T> cho cấu hình nghiệp vụ. Hiện dự án chủ yếu đọc trực tiếp từ IConfiguration, ví dụ GetConnectionString và GetValue. Có thể giải thích Options pattern là cách ánh xạ một nhóm cấu hình vào lớp C# có kiểu; đây là mục tự chọn, không cần nói dự án đã dùng nếu chưa triển khai. Các thư viện/framework có thể dùng options nội bộ.
+
+
+docker run -d --name redisinsight --network light-brary_default -p 127.0.0.1:5540:5540 redis/redisinsight:latest
+
+docker start redisinsight
