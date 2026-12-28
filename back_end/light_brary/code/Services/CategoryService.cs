@@ -3,6 +3,7 @@ using light_brary.DTOs.Requests;
 using light_brary.DTOs.Responses;
 using light_brary.Exceptions;
 using light_brary.Entities;
+using light_brary.Constants;
 using Microsoft.Extensions.Caching.Distributed;
 
 namespace light_brary.Services
@@ -56,6 +57,8 @@ namespace light_brary.Services
                 new ParallelOptions { MaxDegreeOfParallelism = 8 },
                 async (bookId, cancellationToken) =>
                     await cache.RemoveAsync($"books:{bookId}", cancellationToken));
+
+            await BookCacheKeys.InvalidatePagedAsync(cache);
 
             return CategoryResponse.FromEntity(category, bookIds.Count);
         }

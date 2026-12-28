@@ -4,6 +4,7 @@ using light_brary.DTOs.Responses;
 using light_brary.Exceptions;
 using light_brary.Entities;
 using light_brary.Enums;
+using light_brary.Constants;
 using Microsoft.Extensions.Caching.Distributed;
 using System.Text.Json;
 
@@ -62,6 +63,7 @@ namespace light_brary.Services
             };
 
             await bookRepository.AddAsync(book);
+            await BookCacheKeys.InvalidatePagedAsync(cache);
 
             book.Category = category;
             return BookResponse.FromEntity(book);
@@ -91,6 +93,7 @@ namespace light_brary.Services
             await bookRepository.UpdateAsync(book);
 
             await cache.RemoveAsync($"books:{id}");
+            await BookCacheKeys.InvalidatePagedAsync(cache);
 
             return BookResponse.FromEntity(book);
         }
@@ -106,6 +109,7 @@ namespace light_brary.Services
             await bookRepository.DeleteAsync(book);
 
             await cache.RemoveAsync($"books:{id}");
+            await BookCacheKeys.InvalidatePagedAsync(cache);
         }
 
         public async Task<PagedResponse<BookResponse>> GetPagedAsync(
@@ -117,6 +121,24 @@ namespace light_brary.Services
             bool? onlyAvailable = null,
             string sortBy = "newest")
         {
+            var version = await BookCacheKeys.GetPagedVersionAsync(cache);
+            var cacheKey = BookCacheKeys.Paged(
+                version,
+                pageNumber,
+                pageSize,
+                keyword,
+                categoryId,
+                author,
+                onlyAvailable,
+                sortBy);
+
+            var cachedPage = await cache.GetStringAsync(cacheKey);
+            if (cachedPage is not null &&
+                JsonSerializer.Deserialize<PagedResponse<BookResponse>>(cachedPage) is { } cachedResponse)
+            {
+                return cachedResponse;
+            }
+
             var (books, totalCount) = await bookRepository.GetPagedAsync(
                 pageNumber,
                 pageSize,
@@ -126,13 +148,23 @@ namespace light_brary.Services
                 onlyAvailable: onlyAvailable,
                 sortBy: sortBy);
 
-            return new PagedResponse<BookResponse>
+            var response = new PagedResponse<BookResponse>
             {
                 Items = books.ToList(),
                 PageNumber = pageNumber,
                 PageSize = pageSize,
                 TotalCount = totalCount
             };
+
+            await cache.SetStringAsync(
+                cacheKey,
+                JsonSerializer.Serialize(response),
+                new DistributedCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10)
+                });
+
+            return response;
         }
     }
 }

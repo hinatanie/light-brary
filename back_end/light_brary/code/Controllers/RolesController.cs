@@ -7,10 +7,10 @@ namespace light_brary.Controllers
 {
     [ApiController]
     [Route("api")]
-    [Authorize(Policy = "AdminOnly")]
     public class RolesController(RoleService roleService) : ControllerBase
     {
         [HttpGet("roles")]
+        [Authorize(Policy = "AdminOnlyForRoles")]
         public async Task<ActionResult<IEnumerable<RoleResponse>>> GetAllRoles()
         {
             var roles = await roleService.GetAllAsync();
@@ -18,6 +18,7 @@ namespace light_brary.Controllers
         }
 
         [HttpGet("users/{userId:guid}/roles")]
+        [Authorize(Policy = "AdminOnly")]
         public async Task<ActionResult<IEnumerable<RoleResponse>>> GetUserRoles(Guid userId)
         {
             var roles = await roleService.GetUserRolesAsync(userId);
@@ -25,6 +26,7 @@ namespace light_brary.Controllers
         }
 
         [HttpPost("users/{userId:guid}/roles/{roleId:guid}")]
+        [Authorize(Policy = "AdminOnly")]
         public async Task<IActionResult> AssignRole(Guid userId, Guid roleId)
         {
             await roleService.AssignRoleToUserAsync(userId, roleId);
@@ -32,6 +34,7 @@ namespace light_brary.Controllers
         }
 
         [HttpDelete("users/{userId:guid}/roles/{roleId:guid}")]
+        [Authorize(Policy = "AdminOnly")]
         public async Task<IActionResult> RemoveRole(Guid userId, Guid roleId)
         {
             await roleService.RemoveRoleFromUserAsync(userId, roleId);

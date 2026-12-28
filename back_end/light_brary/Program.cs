@@ -57,6 +57,7 @@ builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("AdminOnly", p => p.RequireRole(RoleNames.ADMIN));
     options.AddPolicy("LibrarianOrAdmin", p => p.RequireRole(RoleNames.ADMIN, RoleNames.LIBRARIAN));
+    options.AddPolicy("AdminOnlyForRoles", p => p.RequireRole(RoleNames.ADMIN));
 });
 
 // dependency ịnection

@@ -4,6 +4,7 @@ using light_brary.DTOs.Responses;
 using light_brary.Exceptions;
 using light_brary.Entities;
 using light_brary.Enums;
+using light_brary.Constants;
 using Microsoft.Extensions.Caching.Distributed;
 
 namespace light_brary.Services
@@ -65,6 +66,7 @@ namespace light_brary.Services
 
             await bookCopyRepository.AddAsync(copy);
             await cache.RemoveAsync($"books:{bookId}");
+            await BookCacheKeys.InvalidatePagedAsync(cache);
 
             copy.Book = book;
             return BookCopyResponse.FromEntity(copy);
@@ -99,6 +101,7 @@ namespace light_brary.Services
 
             await bookCopyRepository.DeleteAsync(copy);
             await cache.RemoveAsync($"books:{copy.BookId}");
+            await BookCacheKeys.InvalidatePagedAsync(cache);
         }
 
 

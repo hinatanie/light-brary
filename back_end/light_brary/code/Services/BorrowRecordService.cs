@@ -5,6 +5,7 @@ using light_brary.Exceptions;
 using light_brary.Entities;
 using light_brary.Enums;
 using light_brary.Data;
+using light_brary.Constants;
 using Microsoft.Extensions.Caching.Distributed;
 
 namespace light_brary.Services
@@ -65,6 +66,8 @@ namespace light_brary.Services
                 await cache.RemoveAsync($"books:{bookId}");
             }
 
+            await BookCacheKeys.InvalidatePagedAsync(cache);
+
             return await GetByIdAsync(record.Id);
         }
 
@@ -122,6 +125,8 @@ namespace light_brary.Services
                 await cache.RemoveAsync($"books:{bookId}");
             }
 
+            await BookCacheKeys.InvalidatePagedAsync(cache);
+
             return new ReturnBooksResponse
             {
                 Items = details.Select(BorrowDetailActionResponse.FromEntity).ToList()
@@ -146,6 +151,7 @@ namespace light_brary.Services
 
             await context.SaveChangesAsync();
             await cache.RemoveAsync($"books:{copy.BookId}");
+            await BookCacheKeys.InvalidatePagedAsync(cache);
 
             return BorrowDetailActionResponse.FromEntity(detail);
         }
@@ -170,3 +176,6 @@ namespace light_brary.Services
         }
     }
 }
+// >  hi em
+// Hi! 👋 How can I help today? If you've got a codebase or task in mind, point me at it and I'll dig in.
+// >

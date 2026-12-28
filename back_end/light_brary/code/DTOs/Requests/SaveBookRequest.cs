@@ -25,4 +25,8 @@ namespace light_brary.DTOs.Requests
         [Required(ErrorMessage = "Thể loại không được để trống")]
         public Guid CategoryId { get; set; }
     }
+
+// > chao ban
+// Chào bạn! Bạn muốn mình hỗ trợ gì với dự án?
+// >
 }
